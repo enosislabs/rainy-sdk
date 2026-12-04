@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Split the CI library-archive size budget by feature set: the default build
+  remains capped at 10 MiB, while the opt-in all-features build has a 14 MiB
+  cap to cover the agent and legacy APIs without changing release optimization.
+- Keep the repository lockfile on `serde_json` 1.0.151 after benchmarking found
+  faster JSON response parsing than 1.0.154; `cargo audit` reports no known
+  vulnerability for the locked version.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added

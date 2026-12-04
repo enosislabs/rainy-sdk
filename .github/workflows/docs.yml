@@ -35,7 +35,7 @@ jobs:
     - name: Generate API documentation
       run: |
         # Generate documentation with all features
-        RUSTDOCFLAGS="--cfg docsrs" cargo doc --all-features --no-deps
+        cargo doc --all-features --no-deps
         
         # Create documentation index
         cat > target/doc/index.html << 'EOF'

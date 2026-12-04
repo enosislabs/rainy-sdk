@@ -176,19 +176,29 @@ jobs:
 
       - name: Run performance tests
         run: |
-          # Build optimized version for performance testing
-          cargo build --release --all-features
+          # Keep the default SDK size budget unchanged.
+          cargo build --release
+          default_size=$(stat -c%s target/release/librainy_sdk.rlib)
+          default_max_size=$((10 * 1024 * 1024))  # 10 MiB
 
-          # Check binary size (fail if too large)
-          size=$(stat -c%s target/release/librainy_sdk.rlib 2>/dev/null || echo "0")
-          max_size=$((10 * 1024 * 1024))  # 10MB limit
-
-          if [ "$size" -gt "$max_size" ]; then
-            echo "Binary size ($size bytes) exceeds limit ($max_size bytes)"
+          if [ "$default_size" -gt "$default_max_size" ]; then
+            echo "Default library size ($default_size bytes) exceeds limit ($default_max_size bytes)"
             exit 1
           fi
 
-          echo "Binary size check passed: $size bytes"
+          # The opt-in agent and legacy surfaces add code to the archive; retain
+          # a separate budget so full-feature builds remain covered without
+          # penalizing users who do not enable those features.
+          cargo build --release --all-features
+          all_features_size=$(stat -c%s target/release/librainy_sdk.rlib)
+          all_features_max_size=$((14 * 1024 * 1024))  # 14 MiB
+
+          if [ "$all_features_size" -gt "$all_features_max_size" ]; then
+            echo "All-features library size ($all_features_size bytes) exceeds limit ($all_features_max_size bytes)"
+            exit 1
+          fi
+
+          echo "Library size checks passed: default=$default_size bytes, all-features=$all_features_size bytes"
 
       - name: Compilation time check
         run: |
