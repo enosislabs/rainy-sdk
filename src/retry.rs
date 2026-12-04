@@ -73,23 +73,48 @@ impl RetryConfig {
     ///
     /// A `Duration` to wait before the next attempt.
     pub fn delay_for_attempt(&self, attempt: u32) -> Duration {
+        let max_delay = self.max_delay_ms as f64;
         let base_delay = self.base_delay_ms as f64;
-        let multiplier = self.backoff_multiplier.powi(attempt as i32);
+        let multiplier = self
+            .backoff_multiplier
+            .powi(attempt.min(i32::MAX as u32) as i32);
         let mut delay = base_delay * multiplier;
+
+        // A misconfigured multiplier (negative, NaN, or overflowing) must never
+        // produce a zero-delay hot loop or an unbounded sleep.
+        if !delay.is_finite() || delay < 0.0 {
+            delay = max_delay;
+        }
 
         // Add jitter if enabled (±25%)
         if self.jitter && attempt > 0 {
-            use rand::Rng;
-            let mut rng = rand::rng();
-            let jitter_factor = rng.random_range(0.75..=1.25);
-            delay *= jitter_factor;
+            delay *= 0.75 + 0.5 * unit_jitter();
         }
 
         // Cap at maximum delay
-        delay = delay.min(self.max_delay_ms as f64);
+        delay = delay.min(max_delay);
 
         Duration::from_millis(delay as u64)
     }
+}
+
+/// Returns a non-cryptographic value in `[0.0, 1.0)` for backoff jitter.
+///
+/// Jitter only needs to de-correlate concurrent clients, so the standard
+/// library's randomly keyed SipHash is sufficient and avoids a dedicated RNG
+/// dependency in the default build.
+fn unit_jitter() -> f64 {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    if let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        hasher.write_u128(elapsed.as_nanos());
+    }
+    // Use the top 53 bits so the result is exactly representable as f64.
+    (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64
 }
 
 /// Executes an asynchronous operation with retry logic based on the provided `RetryConfig`.
@@ -184,5 +209,31 @@ mod tests {
         assert!(delay2.as_millis() >= 3000);
         assert!(delay2.as_millis() <= 6000);
         assert!(delay2.as_millis() <= 30000);
+    }
+
+    #[test]
+    fn jitter_stays_within_its_unit_interval() {
+        for _ in 0..1_000 {
+            let value = unit_jitter();
+            assert!((0.0..1.0).contains(&value));
+        }
+    }
+
+    #[test]
+    fn invalid_multipliers_fall_back_to_the_maximum_delay() {
+        for multiplier in [f64::NAN, f64::INFINITY, -2.0] {
+            let config = RetryConfig {
+                backoff_multiplier: multiplier,
+                jitter: false,
+                ..RetryConfig::default()
+            };
+            assert_eq!(config.delay_for_attempt(3), Duration::from_millis(30_000));
+        }
+    }
+
+    #[test]
+    fn large_attempt_numbers_are_capped() {
+        let config = RetryConfig::default();
+        assert!(config.delay_for_attempt(u32::MAX) <= Duration::from_millis(30_000));
     }
 }

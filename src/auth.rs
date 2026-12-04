@@ -113,11 +113,9 @@ impl AuthConfig {
                 retryable: false,
             });
         }
-        if key.len() > 4096
-            || key
-                .chars()
-                .any(|character| character.is_whitespace() || character.is_control())
-        {
+        // Credentials must be visible ASCII so every protocol header encoding
+        // accepts them; rejecting early avoids a late, opaque transport error.
+        if key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err(RainyError::Authentication {
                 code: "INVALID_API_KEY".to_string(),
                 message: "API key contains invalid characters".to_string(),
@@ -167,26 +165,26 @@ impl AuthConfig {
         match scheme {
             AuthScheme::Bearer => {
                 let value = format!("Bearer {}", self.api_key.expose_secret());
-                headers.insert(
-                    AUTHORIZATION,
+                let mut value =
                     HeaderValue::from_str(&value).map_err(|_| RainyError::Authentication {
                         code: "INVALID_API_KEY".to_string(),
                         message: "API key cannot be used in an HTTP header".to_string(),
                         retryable: false,
-                    })?,
-                );
+                    })?;
+                value.set_sensitive(true);
+                headers.insert(AUTHORIZATION, value);
             }
             AuthScheme::XApiKey => {
-                headers.insert(
-                    "x-api-key",
+                let mut value =
                     HeaderValue::from_str(self.api_key.expose_secret()).map_err(|_| {
                         RainyError::Authentication {
                             code: "INVALID_API_KEY".to_string(),
                             message: "API key cannot be used in an HTTP header".to_string(),
                             retryable: false,
                         }
-                    })?,
-                );
+                    })?;
+                value.set_sensitive(true);
+                headers.insert("x-api-key", value);
                 let version = anthropic_version.ok_or_else(|| RainyError::InvalidRequest {
                     code: "MISSING_ANTHROPIC_VERSION".to_string(),
                     message: "Anthropic requests require an API version".to_string(),

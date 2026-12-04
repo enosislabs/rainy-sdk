@@ -23,8 +23,8 @@ discovery or account calls before inference.
 
 ```toml
 [dependencies]
-rainy-sdk = "0.6.51"
-tokio = { version = "1.53", features = ["macros", "rt-multi-thread"] }
+rainy-sdk = "0.7.0"
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 futures = "0.3"
 ```
 
@@ -38,13 +38,14 @@ Optional features are additive and disabled by default:
 | `tracing` | Opt-in retry diagnostics through `tracing`. |
 | `cache` | Compatibility feature for future cache integrations. |
 | `rainy-account` | Opt-in JWT/session, profile, usage, and API-key management. |
+| `agent` | Opt-in provider-neutral tool-using agent loop (no extra dependencies). |
 | `legacy` | Opt-in compatibility types and older helper methods. |
 
 For example, enable account/session APIs only in an application that needs
 them:
 
 ```toml
-rainy-sdk = { version = "0.6.51", features = ["rainy-account"] }
+rainy-sdk = { version = "0.7.0", features = ["rainy-account"] }
 ```
 
 ## Quick start
@@ -219,8 +220,9 @@ returns `ResponsesEvent`, preserving the native event name and payload.
 
 ## Native Anthropic Messages
 
-Messages has its own request and response types. Native thinking is represented
-as `thinking.budget_tokens`; it is not translated into OpenAI reasoning:
+Messages has its own request and response types. Native thinking is never
+translated into OpenAI reasoning. Current models use adaptive thinking with
+`output_config.effort`; older models take an explicit `thinking.budget_tokens`:
 
 ```rust,no_run
 use rainy_sdk::{AnthropicMessage, AnthropicMessageRequest, RainyClient};
@@ -232,7 +234,9 @@ let request = AnthropicMessageRequest::new(
     1024,
 )
 .with_system("You are concise.")
-.with_thinking(256);
+.with_adaptive_thinking()
+.with_effort("medium");
+// Older models: `.with_thinking(1024)` sends `{"type":"enabled","budget_tokens":1024}`.
 
 let response = client.create_message(request).await?;
 println!("{}", response.text());
@@ -242,6 +246,83 @@ println!("{}", response.text());
 
 `create_message_stream` returns native Anthropic event objects such as
 `message_start`, `content_block_delta`, and `message_stop`.
+
+Response content blocks the SDK does not model yet (server-tool results,
+citations, compaction, and future types) decode as
+`AnthropicContentBlock::Unknown` with their original JSON, and
+`redacted_thinking` decodes as `RedactedThinking`, so they can be replayed
+unchanged in the next request.
+
+## Agents
+
+The opt-in `agent` feature adds a small, provider-neutral agent loop built on
+the same client. A tool is declared once with `ToolSpec` and rendered for
+either protocol; `OpenAIChatModel` and `AnthropicMessagesModel` translate a
+serializable transcript, and you can implement `AgentModel` for any other
+backend or a test double.
+
+```rust,no_run
+use rainy_sdk::agent::{Agent, AnthropicMessagesModel, FnTool, Toolbox, ToolSpec};
+use rainy_sdk::RainyClient;
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::Arc;
+
+#[derive(Deserialize)]
+struct Weather {
+    city: String,
+}
+
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+let client = Arc::new(RainyClient::with_api_key(std::env::var("RAINY_API_KEY")?)?);
+
+let weather = FnTool::typed(
+    ToolSpec::new(
+        "get_weather",
+        "Returns the current temperature in Celsius for a city name.",
+        json!({
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+            "additionalProperties": false
+        }),
+    )
+    .with_strict(true),
+    |input: Weather| async move { format!("18C in {}", input.city) },
+);
+
+let agent = Agent::builder(
+    AnthropicMessagesModel::new(client, "claude-opus-5-5").with_adaptive_thinking(true),
+)
+.instructions("Answer briefly and use tools for live data.")
+.tools(Toolbox::new().with_tool(weather)?)
+.reasoning_effort("high")
+.max_turns(8)
+.build();
+
+let run = agent.run("What's the weather in Paris?").await?;
+println!("{} [{:?}, {} turns]", run.final_text, run.stop, run.turns);
+# Ok(())
+# }
+```
+
+The loop follows the guidance OpenAI and Anthropic publish for tool use:
+
+- tool calls from one turn run concurrently (bounded by
+  `Toolbox::with_concurrency`) and all results are returned together, in call
+  order;
+- unknown tools, malformed arguments, schema mismatches, timeouts, and handler
+  errors are returned to the model as `is_error` results instead of aborting;
+- tools from a turn that hit `max_tokens` or was refused are never executed,
+  and `pause_turn` continues without new input;
+- each assistant turn keeps its native payload, so reasoning content, thinking
+  signatures, and unknown blocks are replayed exactly;
+- runs are bounded by `max_turns`, `max_tool_calls_per_turn`, per-tool
+  timeouts, and an output-size cap; `AgentHooks::before_tool_call` can allow,
+  deny, or replace any call for guardrails and human approval.
+
+`AgentRun::messages` is serializable; append `AgentMessage::user(...)` and pass
+it to `Agent::run_messages` to continue a conversation.
 
 ## Streaming
 
@@ -342,7 +423,9 @@ output, and should never be logged or committed.
 
 Fallible methods return `Result<T, RainyError>`. Error bodies and successful
 JSON responses are bounded, SSE frames are bounded, redirects are disabled,
-and diagnostic messages avoid raw request URLs and credential values.
+and diagnostic messages avoid raw request URLs and credential values. API keys
+must be visible ASCII; credential headers are encoded once per client and
+marked sensitive so HTTP/2 header compression never indexes them.
 
 Use `RainyError::is_retryable` and `retry_after` for explicit recovery logic.
 Use `RainyError::is_access_denied` when the service rejects a model or

@@ -35,6 +35,7 @@ fn openai_chat_serializes_tool_history_and_reasoning() {
                 "type": "object",
                 "properties": {"path": {"type": "string"}}
             })),
+            strict: None,
         },
     }])
     .with_tool_choice(ToolChoice::Tool {

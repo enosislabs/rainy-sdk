@@ -51,6 +51,9 @@
 //! ```
 //!
 
+#[cfg(feature = "agent")]
+#[cfg_attr(docsrs, doc(cfg(feature = "agent")))]
+pub mod agent;
 /// Handles protocol-neutral API-key authentication and request safety checks.
 pub mod auth;
 /// The main client for protocol-compatible inference and explicit Rainy extensions.

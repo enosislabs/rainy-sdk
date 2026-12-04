@@ -132,6 +132,16 @@ pub enum AnthropicContentBlock {
         #[serde(skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
     },
+    /// Encrypted thinking block that must be replayed unchanged.
+    RedactedThinking {
+        /// Opaque encrypted payload.
+        data: String,
+    },
+    /// Any block this SDK does not model yet (server tools, citations,
+    /// compaction, and future types). The original JSON is preserved so the
+    /// block can be replayed byte-for-byte instead of failing deserialization.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 impl AnthropicContentBlock {
@@ -257,7 +267,10 @@ impl AnthropicToolChoice {
     }
 }
 
-/// Native Anthropic extended-thinking configuration.
+/// Native Anthropic extended-thinking configuration with an explicit budget.
+///
+/// Budgeted thinking is accepted only by older models. Current models use
+/// adaptive thinking; see [`AnthropicMessageRequest::with_adaptive_thinking`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AnthropicThinking {
     /// Thinking mode, normally `enabled`.
@@ -403,13 +416,45 @@ impl AnthropicMessageRequest {
 
     /// Sets native thinking with an explicit budget.
     pub fn with_thinking(mut self, budget_tokens: u32) -> Self {
+        self.extra.remove("thinking");
         self.thinking = Some(AnthropicThinking::enabled(budget_tokens));
         self
     }
 
     /// Sets the native thinking configuration directly.
     pub fn with_thinking_config(mut self, thinking: AnthropicThinking) -> Self {
+        self.extra.remove("thinking");
         self.thinking = Some(thinking);
+        self
+    }
+
+    /// Requests adaptive thinking (`{"type":"adaptive"}`), where the model
+    /// decides how much to think. Any explicit budgeted configuration is
+    /// cleared because the two forms are mutually exclusive on the wire.
+    pub fn with_adaptive_thinking(mut self) -> Self {
+        self.thinking = None;
+        self.extra.insert(
+            "thinking".to_string(),
+            serde_json::json!({"type": "adaptive"}),
+        );
+        self
+    }
+
+    /// Sets `output_config.effort`, the native control for thinking depth and
+    /// overall token spend. Other `output_config` fields are preserved.
+    pub fn with_effort(mut self, effort: impl Into<super::ReasoningEffort>) -> Self {
+        let effort = Value::String(effort.into().as_str().to_string());
+        match self.extra.get_mut("output_config") {
+            Some(Value::Object(config)) => {
+                config.insert("effort".to_string(), effort);
+            }
+            _ => {
+                self.extra.insert(
+                    "output_config".to_string(),
+                    serde_json::json!({ "effort": effort }),
+                );
+            }
+        }
         self
     }
 
@@ -435,6 +480,9 @@ impl AnthropicMessageRequest {
     pub fn validate(&self) -> Result<(), String> {
         if self.max_tokens == 0 {
             return Err("max_tokens must be greater than zero".to_string());
+        }
+        if self.thinking.is_some() && self.extra.contains_key("thinking") {
+            return Err("thinking must be configured only once".to_string());
         }
         if self
             .thinking
@@ -504,6 +552,16 @@ pub struct AnthropicMessageResponse {
 }
 
 impl AnthropicMessageResponse {
+    /// Returns every `tool_use` block as `(id, name, input)`.
+    pub fn tool_uses(&self) -> impl Iterator<Item = (&str, &str, &Value)> {
+        self.content.iter().filter_map(|block| match block {
+            AnthropicContentBlock::ToolUse { id, name, input } => {
+                Some((id.as_str(), name.as_str(), input))
+            }
+            _ => None,
+        })
+    }
+
     /// Concatenates text blocks while preserving all original blocks in `content`.
     pub fn text(&self) -> String {
         self.content

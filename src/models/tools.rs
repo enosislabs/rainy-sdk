@@ -46,6 +46,9 @@ pub struct FunctionDefinition {
     /// JSON Schema for function parameters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Value>,
+    /// Requests strict schema adherence for generated arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict: Option<bool>,
 }
 
 impl FunctionDefinition {
@@ -55,6 +58,7 @@ impl FunctionDefinition {
             name: name.into(),
             description: None,
             parameters: None,
+            strict: None,
         }
     }
 
@@ -68,6 +72,22 @@ impl FunctionDefinition {
     pub fn with_parameters(mut self, parameters: Value) -> Self {
         self.parameters = Some(parameters);
         self
+    }
+
+    /// Requests strict schema adherence for generated arguments.
+    pub fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = Some(strict);
+        self
+    }
+}
+
+impl Tool {
+    /// Wraps a function definition as a `function` tool.
+    pub fn function(function: FunctionDefinition) -> Self {
+        Self {
+            r#type: ToolType::Function,
+            function,
+        }
     }
 }
 
