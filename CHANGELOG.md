@@ -9,26 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
 ### Added
 
 - Added a bounded `ToolCallAccumulator` for assembling fragmented Chat stream
   tool calls (128 calls, 1 MiB per call, 8 MiB per turn by default), plus
   typed JSON argument deserialization for completed calls. Applications remain
   responsible for validating arguments and authorizing tool execution.
-
-### Changed
-
-- Split the CI library-archive size budget by feature set: the default build
-  remains capped at 10 MiB, while the opt-in all-features build has a 14 MiB
-  cap to cover the agent and legacy APIs without changing release optimization.
-- Keep the repository lockfile on `serde_json` 1.0.151 after benchmarking found
-  faster JSON response parsing than 1.0.154; `cargo audit` reports no known
-  vulnerability for the locked version.
-
-## [0.7.0] - 2026-12-04
-
-### Added
-
 - Added the opt-in `agent` feature: a provider-neutral, reusable agent layer
   with `ToolSpec`, `ToolHandler`, `FnTool` (raw and typed inputs), a
   concurrent `Toolbox`, a serializable `AgentMessage` transcript, the
@@ -43,11 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Split the CI library-archive size budget by feature set: the default build
+  remains capped at 10 MiB, while the opt-in all-features build has a 14 MiB
+  cap to cover the agent and legacy APIs without changing release optimization.
+- Keep the repository lockfile on `serde_json` 1.0.151 after benchmarking found
+  faster JSON response parsing than 1.0.154; `cargo audit` reports no known
+  vulnerability for the locked version.
+- Documented direct OpenAI and Anthropic endpoints and the 0.6 migration.
 - **Breaking:** `AnthropicContentBlock` gained `RedactedThinking` and
   `Unknown(Value)` variants, and `FunctionDefinition` gained a `strict` field.
   Exhaustive matches and struct literals must handle them.
-- Raised minimum dependency versions to the latest stable releases
-  (`reqwest` 0.13.5, `tokio` 1.54.1, `serde_json` 1.0.154, `thiserror`
+- Raised minimum versions for selected dependencies
+  (`reqwest` 0.13.5, `tokio` 1.54.1, `thiserror`
   2.0.21, `url` 2.5.9, `uuid` 1.29.3) and refreshed `Cargo.lock`.
 - Removed the direct `rand` dependency; retry jitter now uses the standard
   library, shrinking the default dependency graph.
@@ -1001,54 +996,6 @@ Replace `async-openai` with `rainy-sdk` for identical API usage plus multi-provi
 2. Handle new metadata fields in response types
 3. Update authentication code for enhanced validation
 4. Review and update retry logic if using custom retry implementations
-
-## [Unreleased]
-
-## [0.7.0] - 2026-12-04
-
-### Added
-
-- Added the opt-in `agent` feature: a provider-neutral, reusable agent layer
-  with `ToolSpec`, `ToolHandler`, `FnTool` (raw and typed inputs), a
-  concurrent `Toolbox`, a serializable `AgentMessage` transcript, the
-  `AgentModel` backend trait with `OpenAIChatModel` and
-  `AnthropicMessagesModel`, and a bounded `Agent` loop with `AgentHooks`
-  for guardrails and human approval. It adds no dependencies.
-- Added `AnthropicMessageRequest::with_adaptive_thinking` and `with_effort`
-  for the native `thinking: {"type":"adaptive"}` and `output_config.effort`
-  fields.
-- Added `AnthropicMessageResponse::tool_uses`, `Tool::function`, and
-  `FunctionDefinition::with_strict`.
-
-### Changed
-
-- **Breaking:** `AnthropicContentBlock` gained `RedactedThinking` and
-  `Unknown(Value)` variants, and `FunctionDefinition` gained a `strict` field.
-  Exhaustive matches and struct literals must handle them.
-- Raised minimum dependency versions to the latest stable releases
-  (`reqwest` 0.13.5, `tokio` 1.54.1, `serde_json` 1.0.154, `thiserror`
-  2.0.21, `url` 2.5.9, `uuid` 1.29.3) and refreshed `Cargo.lock`.
-- Removed the direct `rand` dependency; retry jitter now uses the standard
-  library, shrinking the default dependency graph.
-- CI now runs the all-feature, no-default-feature, `legacy`, and `agent`
-  feature matrix.
-
-### Fixed
-
-- Anthropic responses containing `redacted_thinking`, server-tool, citation,
-  or other unmodeled content blocks no longer fail to deserialize; the
-  original JSON is preserved for replay.
-- Retry backoff no longer produces zero or unbounded delays for non-finite or
-  negative multipliers or very large attempt counts.
-- Configuring both budgeted and adaptive thinking is rejected by validation.
-
-### Security
-
-- Credential headers are computed once per client and marked sensitive,
-  so they are excluded from HTTP/2 HPACK indexing and debug output, and the
-  API key is no longer re-formatted on every request.
-- API keys must be visible ASCII, rejecting keys that previously passed
-  validation but failed late in the transport.
 
 ### Improved
 

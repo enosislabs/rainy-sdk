@@ -6,18 +6,22 @@
 [![Security](https://github.com/enosislabs/rainy-sdk/actions/workflows/security.yml/badge.svg)](https://github.com/enosislabs/rainy-sdk/actions/workflows/security.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-`rainy-sdk` is an asynchronous Rust client for protocol-compatible inference
-services. It keeps the wire protocol at the center of the API:
+Rainy SDK is an open-source, asynchronous Rust client for Rainy and services
+that implement the OpenAI or Anthropic inference protocols. Choose a protocol,
+a base URL, and a model identifier offered by your endpoint.
 
-- OpenAI-compatible Chat Completions
-- OpenAI-compatible Responses
-- native Anthropic-compatible Messages
-- OpenAI-compatible embeddings
-- optional Rainy model discovery, health, search, and response-envelope helpers
+| API | Requests and streaming | Highlights |
+| --- | --- | --- |
+| OpenAI Chat Completions | `create_chat_completion`, `chat_completion_stream`, `chat_completion_stream_events` | Multimodal input, function tools, structured output, reasoning controls, fragmented tool calls |
+| OpenAI Responses | `create_response`, `create_response_stream` | Built-in and function tools, previous-response continuation, native SSE events |
+| OpenAI Embeddings | `create_embeddings` | Text and token batches, dimensions, float and base64 output |
+| Anthropic Messages | `create_message`, `create_message_stream` | Content blocks, tool use, adaptive or budgeted thinking, native SSE events |
 
-The same `RainyClient` can speak to the default Rainy service or to a compatible
-custom endpoint. It sends the request you build; it does not perform model
-discovery or account calls before inference.
+The table describes the inference APIs implemented in this crate. Model
+capabilities and accepted request fields depend on the service and model
+you select. The optional, provider-neutral [agent layer](#agents) builds on
+Chat Completions and Messages. Rainy-specific catalog, search, health, and
+account APIs are documented separately below.
 
 ## Installation
 
@@ -50,7 +54,8 @@ rainy-sdk = { version = "0.7.0", features = ["rainy-account"] }
 
 ## Quick start
 
-Keep the API key in an environment variable and create a client:
+Set `RAINY_API_KEY` and `RAINY_MODEL` to your Rainy API key and a
+model ID available to your account.
 
 ```rust,no_run
 use rainy_sdk::{ChatCompletionRequest, ChatMessage, RainyClient};
@@ -59,44 +64,50 @@ use rainy_sdk::{ChatCompletionRequest, ChatMessage, RainyClient};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = RainyClient::with_api_key(std::env::var("RAINY_API_KEY")?)?;
     let request = ChatCompletionRequest::new(
-        "compatible/chat-model",
+        std::env::var("RAINY_MODEL")?,
         vec![ChatMessage::user("Explain ownership in Rust in two sentences.")],
     )
     .with_max_completion_tokens(200)
     .with_temperature(0.2);
 
     let response = client.create_chat_completion(request).await?;
-    println!("{}", response.choices[0].message.content);
+    if let Some(choice) = response.choices.first() {
+        println!("{}", choice.message.content);
+    }
     Ok(())
 }
 ```
 
 ## Configuration and compatible endpoints
 
-Rainy is the default backend. Configure an exact versioned base URL when using
-another OpenAI-compatible service:
+Use a separate client for each endpoint and credential pair. Reuse the client
+for multiple requests so it can reuse pooled connections.
 
 ```rust,no_run
 use rainy_sdk::{AuthConfig, RainyClient};
 
 # fn example() -> Result<(), Box<dyn std::error::Error>> {
-let config = AuthConfig::new(std::env::var("API_KEY")?)
-    .with_api_base_url("https://example-compatible-provider.com/v1")
-    .with_timeout(60)
-    .with_retry(false);
-let client = RainyClient::with_config(config)?;
-# let _ = client;
+let openai = RainyClient::with_config(
+    AuthConfig::new(std::env::var("OPENAI_API_KEY")?)
+        .with_api_base_url("https://api.openai.com/v1"),
+)?;
+let anthropic = RainyClient::with_config(
+    AuthConfig::new(std::env::var("ANTHROPIC_API_KEY")?)
+        .with_api_base_url("https://api.anthropic.com/v1"),
+)?;
+# let _ = (openai, anthropic);
 # Ok(())
 # }
 ```
 
-If `api_base_url` is not set, a root host is routed to `/api/v1`. A configured
-base URL that already has a path, such as `/v1`, is used directly. HTTPS is
-required by default; plain HTTP is accepted only for loopback test servers.
+Set `with_api_base_url` to the versioned prefix of your compatible gateway,
+such as `https://gateway.example/openai/v1`. With a root host and no explicit
+API path, the client appends `/api/v1`. Remote endpoints require HTTPS.
+Loopback test servers may use HTTP.
 
-Authentication is selected by protocol. Chat, Responses, embeddings, and
-Rainy extensions use `Authorization: Bearer ...`. Messages uses
-`x-api-key: ...` and `anthropic-version: 2023-06-01`.
+Chat, Responses, embeddings, and Rainy extensions send the key as a Bearer
+token. Messages sends `x-api-key` and defaults to
+`anthropic-version: 2023-06-01`.
 
 To target a compatible Messages deployment that requires another API version,
 configure it on the client:
@@ -246,8 +257,8 @@ returns `ResponsesEvent`, preserving the native event name and payload.
 ## Native Anthropic Messages
 
 Messages has its own request and response types. Native thinking is never
-translated into OpenAI reasoning. Current models use adaptive thinking with
-`output_config.effort`; older models take an explicit `thinking.budget_tokens`:
+translated into OpenAI reasoning. For models that support adaptive thinking, set `output_config.effort`.
+For models that require a thinking budget, use `thinking.budget_tokens`.
 
 ```rust,no_run
 use rainy_sdk::{AnthropicMessage, AnthropicMessageRequest, RainyClient};
@@ -256,7 +267,7 @@ use rainy_sdk::{AnthropicMessage, AnthropicMessageRequest, RainyClient};
 let request = AnthropicMessageRequest::new(
     "compatible/messages-model",
     vec![AnthropicMessage::user("Give a concise answer.")],
-    1024,
+    2048,
 )
 .with_system("You are concise.")
 .with_adaptive_thinking()
@@ -279,6 +290,18 @@ citations, compaction, and future types) decode as
 unchanged in the next request.
 
 ## Agents
+
+```toml
+rainy-sdk = { version = "0.7.0", features = ["agent"] }
+```
+
+Run the [calculator example](examples/agent_tools.rs) with `RAINY_API_KEY`
+and `RAINY_MODEL` set for the selected protocol.
+
+```bash
+cargo run --example agent_tools --features agent -- anthropic
+cargo run --example agent_tools --features agent -- openai
+```
 
 The opt-in `agent` feature adds a small, provider-neutral agent loop built on
 the same client. A tool is declared once with `ToolSpec` and rendered for
@@ -304,7 +327,7 @@ let client = Arc::new(RainyClient::with_api_key(std::env::var("RAINY_API_KEY")?)
 let weather = FnTool::typed(
     ToolSpec::new(
         "get_weather",
-        "Returns the current temperature in Celsius for a city name.",
+        "Returns a demonstration temperature in Celsius for a city.",
         json!({
             "type": "object",
             "properties": {"city": {"type": "string"}},
@@ -319,13 +342,13 @@ let weather = FnTool::typed(
 let agent = Agent::builder(
     AnthropicMessagesModel::new(client, "claude-opus-5-5").with_adaptive_thinking(true),
 )
-.instructions("Answer briefly and use tools for live data.")
+.instructions("Answer briefly and label demonstration data.")
 .tools(Toolbox::new().with_tool(weather)?)
 .reasoning_effort("high")
 .max_turns(8)
 .build();
 
-let run = agent.run("What's the weather in Paris?").await?;
+let run = agent.run("What is the demonstration temperature for Paris?").await?;
 println!("{} [{:?}, {} turns]", run.final_text, run.stop, run.turns);
 # Ok(())
 # }
@@ -459,6 +482,17 @@ The SDK does not perform account-policy preflights or encode private
 authorization rules.
 Do not automatically replay an inference POST: a retry can duplicate model work
 or billing when the server accepted the original request.
+
+## Upgrading from 0.6
+
+- Handle `RedactedThinking` and `Unknown(Value)` in exhaustive matches on
+  `AnthropicContentBlock`. Use a wildcard when your application can safely
+  ignore future block types.
+- Replace `FunctionDefinition` struct literals with `FunctionDefinition::new`
+  and its builders, or supply the new `strict` field explicitly.
+- Ensure API keys contain only visible ASCII characters.
+- See the [v0.7.0 changelog](CHANGELOG.md#070---2026-12-04) for the complete
+  release notes.
 
 ## Development
 
