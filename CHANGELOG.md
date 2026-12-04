@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-04
+
+### Fixed
+
+- Fixed the docs.rs build of 0.7.0, which failed on current nightly with
+  `E0658` because `doc(cfg(...))` was used without enabling the `doc_cfg`
+  feature. The crate now enables it only under `cfg(docsrs)`; stable builds are
+  unaffected.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added

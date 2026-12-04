@@ -27,7 +27,7 @@ account APIs are documented separately below.
 
 ```toml
 [dependencies]
-rainy-sdk = "0.7.0"
+rainy-sdk = "0.7.1"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 futures = "0.3"
 ```
@@ -49,7 +49,7 @@ For example, enable account/session APIs only in an application that needs
 them:
 
 ```toml
-rainy-sdk = { version = "0.7.0", features = ["rainy-account"] }
+rainy-sdk = { version = "0.7.1", features = ["rainy-account"] }
 ```
 
 ## Quick start
@@ -292,7 +292,7 @@ unchanged in the next request.
 ## Agents
 
 ```toml
-rainy-sdk = { version = "0.7.0", features = ["agent"] }
+rainy-sdk = { version = "0.7.1", features = ["agent"] }
 ```
 
 Run the [calculator example](examples/agent_tools.rs) with `RAINY_API_KEY`
