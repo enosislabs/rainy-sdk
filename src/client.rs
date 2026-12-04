@@ -2,9 +2,9 @@
 
 use crate::{
     auth::{
-        AuthConfig, AuthScheme, GENERAL_REQUEST_BODY_BYTES, MAX_ERROR_BODY_BYTES,
-        MAX_RESPONSE_BODY_BYTES, MODEL_REQUEST_BODY_BYTES, read_limited_response_body,
-        retry_after_seconds, safe_url_label, serialize_json_body,
+        AuthConfig, GENERAL_REQUEST_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_RESPONSE_BODY_BYTES,
+        MODEL_REQUEST_BODY_BYTES, read_limited_response_body, retry_after_seconds, safe_url_label,
+        serialize_json_body,
     },
     error::{ApiErrorDetails, RainyError, Result},
     models::*,
@@ -69,6 +69,12 @@ pub struct RainyClient {
     auth_config: AuthConfig,
     retry_config: RetryConfig,
     anthropic_version: String,
+    /// Precomputed, sensitive `Authorization: Bearer` value.
+    bearer_header: HeaderValue,
+    /// Precomputed, sensitive `x-api-key` value.
+    api_key_header: HeaderValue,
+    /// Precomputed `anthropic-version` value.
+    anthropic_version_header: HeaderValue,
     #[cfg(feature = "rate-limiting")]
     rate_limiter: Option<RateLimiter<NotKeyed, InMemoryState, DefaultClock>>,
 }
@@ -143,11 +149,20 @@ impl RainyClient {
             std::num::NonZeroU32::new(10).expect("non-zero quota"),
         )));
 
+        // Credentials are encoded once and marked sensitive so HTTP/2 HPACK
+        // never indexes them and diagnostic formatters redact them.
+        let bearer_header =
+            sensitive_header(&format!("Bearer {}", auth_config.api_key.expose_secret()))?;
+        let api_key_header = sensitive_header(auth_config.api_key.expose_secret())?;
+
         Ok(Self {
             client,
             retry_config: RetryConfig::new(auth_config.max_retries),
             auth_config,
             anthropic_version: crate::DEFAULT_ANTHROPIC_VERSION.to_string(),
+            bearer_header,
+            api_key_header,
+            anthropic_version_header: HeaderValue::from_static(crate::DEFAULT_ANTHROPIC_VERSION),
             #[cfg(feature = "rate-limiting")]
             rate_limiter,
         })
@@ -165,12 +180,13 @@ impl RainyClient {
     /// accepted by HTTP header-value validation.
     pub fn with_anthropic_version(mut self, version: impl Into<String>) -> Result<Self> {
         let version = version.into();
-        HeaderValue::from_str(&version).map_err(|_| RainyError::InvalidRequest {
+        let header = HeaderValue::from_str(&version).map_err(|_| RainyError::InvalidRequest {
             code: "INVALID_ANTHROPIC_VERSION".to_string(),
             message: "Anthropic API version is not a valid header value".to_string(),
             details: None,
         })?;
         self.anthropic_version = version;
+        self.anthropic_version_header = header;
         Ok(self)
     }
 
@@ -205,10 +221,9 @@ impl RainyClient {
 
     /// Builds an OpenAI-compatible Bearer-authenticated request.
     pub(crate) fn api_request(&self, method: Method, endpoint: &str) -> RequestBuilder {
-        let value = format!("Bearer {}", self.auth_config.api_key.expose_secret());
         self.client
             .request(method, self.api_v1_url(endpoint))
-            .header(AUTHORIZATION, value)
+            .header(AUTHORIZATION, self.bearer_header.clone())
     }
 
     /// Builds an unauthenticated root-level request, used by health checks.
@@ -217,19 +232,11 @@ impl RainyClient {
     }
 
     /// Builds a native Anthropic request without a Bearer header.
-    pub(crate) fn anthropic_request(
-        &self,
-        method: Method,
-        endpoint: &str,
-        version: &str,
-    ) -> Result<RequestBuilder> {
-        let headers = self
-            .auth_config
-            .build_protocol_headers(AuthScheme::XApiKey, Some(version))?;
-        Ok(self
-            .client
+    pub(crate) fn anthropic_request(&self, method: Method, endpoint: &str) -> RequestBuilder {
+        self.client
             .request(method, self.api_v1_url(endpoint))
-            .headers(headers))
+            .header("x-api-key", self.api_key_header.clone())
+            .header("anthropic-version", self.anthropic_version_header.clone())
     }
 
     /// Serializes and bounds an OpenAI-compatible request body.
@@ -255,7 +262,7 @@ impl RainyClient {
     ) -> Result<RequestBuilder> {
         let body = serialize_json_body(body, request_body_limit(endpoint))?;
         Ok(self
-            .anthropic_request(method, endpoint, &self.anthropic_version)?
+            .anthropic_request(method, endpoint)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body))
     }
@@ -876,6 +883,17 @@ impl RainyClient {
         })
         .await
     }
+}
+
+/// Encodes a credential header value and marks it sensitive.
+fn sensitive_header(value: &str) -> Result<HeaderValue> {
+    let mut header = HeaderValue::from_str(value).map_err(|_| RainyError::Authentication {
+        code: "INVALID_API_KEY".to_string(),
+        message: "API key cannot be used in an HTTP header".to_string(),
+        retryable: false,
+    })?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {

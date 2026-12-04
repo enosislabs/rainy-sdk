@@ -52,6 +52,21 @@ jobs:
         env:
           RUST_LOG: debug
 
+      # Feature matrix from AGENTS.md: every feature-gated module (agent,
+      # rainy-account, legacy) must build and be tested with the locked graph.
+      - name: Check feature matrix
+        run: |
+          cargo check --locked --all-targets --all-features
+          cargo check --locked --no-default-features
+          cargo check --locked --features legacy
+          cargo check --locked --features agent
+
+      - name: Run all-feature tests
+        run: cargo test --locked --all-features --verbose
+
+      - name: Run no-default-feature tests
+        run: cargo test --locked --no-default-features --verbose
+
       - name: Generate documentation
         run: cargo doc --no-deps
         if: matrix.os == 'ubuntu-latest' && matrix.rust == '1.98.0'

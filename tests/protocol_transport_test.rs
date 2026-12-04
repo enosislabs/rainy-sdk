@@ -417,3 +417,112 @@ fn anthropic_tool_and_thinking_blocks_round_trip_natively() {
     assert_eq!(value["type"], "tool_use");
     assert_eq!(value["name"], "lookup");
 }
+
+#[test]
+fn unknown_and_redacted_anthropic_blocks_deserialize_and_replay_unchanged() {
+    let raw = serde_json::json!([
+        {"type": "redacted_thinking", "data": "opaque=="},
+        {"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {"query": "rust"}},
+        {"type": "web_search_tool_result", "tool_use_id": "srv_1", "content": [{"type": "web_search_result", "url": "https://example.com"}]},
+        {"type": "text", "text": "done"}
+    ]);
+    let blocks: Vec<AnthropicContentBlock> =
+        serde_json::from_value(raw.clone()).expect("unknown blocks must not fail decoding");
+
+    assert!(matches!(
+        &blocks[0],
+        AnthropicContentBlock::RedactedThinking { data } if data == "opaque=="
+    ));
+    assert!(matches!(&blocks[1], AnthropicContentBlock::Unknown(_)));
+    assert!(matches!(&blocks[2], AnthropicContentBlock::Unknown(_)));
+    assert!(matches!(&blocks[3], AnthropicContentBlock::Text { .. }));
+    assert_eq!(serde_json::to_value(&blocks).unwrap(), raw);
+}
+
+#[test]
+fn adaptive_thinking_and_effort_use_native_wire_fields() {
+    let request = AnthropicMessageRequest::new("m", vec![AnthropicMessage::user("hi")], 1024)
+        .with_extra(
+            "output_config",
+            serde_json::json!({"format": {"type": "json_schema"}}),
+        )
+        .with_adaptive_thinking()
+        .with_effort("low");
+    let body = serde_json::to_value(&request).unwrap();
+
+    assert_eq!(body["thinking"], serde_json::json!({"type": "adaptive"}));
+    assert_eq!(
+        body["output_config"],
+        serde_json::json!({"format": {"type": "json_schema"}, "effort": "low"})
+    );
+    assert!(request.validate().is_ok());
+
+    // Switching back to a budget removes the adaptive configuration.
+    let budgeted = request.with_thinking(2048);
+    let body = serde_json::to_value(&budgeted).unwrap();
+    assert_eq!(
+        body["thinking"],
+        serde_json::json!({"type": "enabled", "budget_tokens": 2048})
+    );
+
+    // Two thinking configurations are rejected instead of sending ambiguous JSON.
+    let mut conflicting = budgeted;
+    conflicting.extra.insert(
+        "thinking".to_string(),
+        serde_json::json!({"type": "adaptive"}),
+    );
+    assert!(conflicting.validate().is_err());
+}
+
+#[test]
+fn api_keys_must_be_visible_ascii_and_auth_headers_are_sensitive() {
+    for bad in ["clave-ñ", "key\u{7f}", "key with space"] {
+        assert!(
+            RainyClient::with_api_key(bad).is_err(),
+            "{bad:?} must be rejected"
+        );
+    }
+
+    let config = AuthConfig::new("sensitive-key");
+    let bearer = config.build_headers().expect("bearer headers");
+    assert!(bearer.get("authorization").unwrap().is_sensitive());
+    let native = config
+        .build_anthropic_headers("2023-06-01")
+        .expect("native headers");
+    assert!(native.get("x-api-key").unwrap().is_sensitive());
+    assert!(!native.get("anthropic-version").unwrap().is_sensitive());
+}
+
+#[tokio::test]
+async fn custom_anthropic_version_is_sent_with_precomputed_credentials() {
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("POST", "/api/v1/messages")
+        .match_header("x-api-key", "native-secret")
+        .match_header("anthropic-version", "2026-10-21")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            r#"{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{}}"#,
+        )
+        .create_async()
+        .await;
+
+    let client = RainyClient::with_config(
+        AuthConfig::new("native-secret")
+            .with_base_url(server.url())
+            .with_retry(false),
+    )
+    .expect("client")
+    .with_anthropic_version("2026-10-21")
+    .expect("version");
+    client
+        .create_message(AnthropicMessageRequest::new(
+            "m",
+            vec![AnthropicMessage::user("hi")],
+            16,
+        ))
+        .await
+        .expect("message");
+    mock.assert_async().await;
+}

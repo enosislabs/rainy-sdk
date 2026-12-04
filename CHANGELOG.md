@@ -9,6 +9,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+### Added
+
+- Added the opt-in `agent` feature: a provider-neutral, reusable agent layer
+  with `ToolSpec`, `ToolHandler`, `FnTool` (raw and typed inputs), a
+  concurrent `Toolbox`, a serializable `AgentMessage` transcript, the
+  `AgentModel` backend trait with `OpenAIChatModel` and
+  `AnthropicMessagesModel`, and a bounded `Agent` loop with `AgentHooks`
+  for guardrails and human approval. It adds no dependencies.
+- Added `AnthropicMessageRequest::with_adaptive_thinking` and `with_effort`
+  for the native `thinking: {"type":"adaptive"}` and `output_config.effort`
+  fields.
+- Added `AnthropicMessageResponse::tool_uses`, `Tool::function`, and
+  `FunctionDefinition::with_strict`.
+
+### Changed
+
+- **Breaking:** `AnthropicContentBlock` gained `RedactedThinking` and
+  `Unknown(Value)` variants, and `FunctionDefinition` gained a `strict` field.
+  Exhaustive matches and struct literals must handle them.
+- Raised minimum dependency versions to the latest stable releases
+  (`reqwest` 0.13.5, `tokio` 1.54.1, `serde_json` 1.0.154, `thiserror`
+  2.0.21, `url` 2.5.9, `uuid` 1.29.3) and refreshed `Cargo.lock`.
+- Removed the direct `rand` dependency; retry jitter now uses the standard
+  library, shrinking the default dependency graph.
+- CI now runs the all-feature, no-default-feature, `legacy`, and `agent`
+  feature matrix.
+
+### Fixed
+
+- Anthropic responses containing `redacted_thinking`, server-tool, citation,
+  or other unmodeled content blocks no longer fail to deserialize; the
+  original JSON is preserved for replay.
+- Retry backoff no longer produces zero or unbounded delays for non-finite or
+  negative multipliers or very large attempt counts.
+- Configuring both budgeted and adaptive thinking is rejected by validation.
+
+### Security
+
+- Credential headers are computed once per client and marked sensitive,
+  so they are excluded from HTTP/2 HPACK indexing and debug output, and the
+  API key is no longer re-formatted on every request.
+- API keys must be visible ASCII, rejecting keys that previously passed
+  validation but failed late in the transport.
+
 ## [0.6.51] - 2026-09-02
 
 ### Added
@@ -941,6 +987,52 @@ Replace `async-openai` with `rainy-sdk` for identical API usage plus multi-provi
 4. Review and update retry logic if using custom retry implementations
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-04
+
+### Added
+
+- Added the opt-in `agent` feature: a provider-neutral, reusable agent layer
+  with `ToolSpec`, `ToolHandler`, `FnTool` (raw and typed inputs), a
+  concurrent `Toolbox`, a serializable `AgentMessage` transcript, the
+  `AgentModel` backend trait with `OpenAIChatModel` and
+  `AnthropicMessagesModel`, and a bounded `Agent` loop with `AgentHooks`
+  for guardrails and human approval. It adds no dependencies.
+- Added `AnthropicMessageRequest::with_adaptive_thinking` and `with_effort`
+  for the native `thinking: {"type":"adaptive"}` and `output_config.effort`
+  fields.
+- Added `AnthropicMessageResponse::tool_uses`, `Tool::function`, and
+  `FunctionDefinition::with_strict`.
+
+### Changed
+
+- **Breaking:** `AnthropicContentBlock` gained `RedactedThinking` and
+  `Unknown(Value)` variants, and `FunctionDefinition` gained a `strict` field.
+  Exhaustive matches and struct literals must handle them.
+- Raised minimum dependency versions to the latest stable releases
+  (`reqwest` 0.13.5, `tokio` 1.54.1, `serde_json` 1.0.154, `thiserror`
+  2.0.21, `url` 2.5.9, `uuid` 1.29.3) and refreshed `Cargo.lock`.
+- Removed the direct `rand` dependency; retry jitter now uses the standard
+  library, shrinking the default dependency graph.
+- CI now runs the all-feature, no-default-feature, `legacy`, and `agent`
+  feature matrix.
+
+### Fixed
+
+- Anthropic responses containing `redacted_thinking`, server-tool, citation,
+  or other unmodeled content blocks no longer fail to deserialize; the
+  original JSON is preserved for replay.
+- Retry backoff no longer produces zero or unbounded delays for non-finite or
+  negative multipliers or very large attempt counts.
+- Configuring both budgeted and adaptive thinking is rejected by validation.
+
+### Security
+
+- Credential headers are computed once per client and marked sensitive,
+  so they are excluded from HTTP/2 HPACK indexing and debug output, and the
+  API key is no longer re-formatted on every request.
+- API keys must be visible ASCII, rejecting keys that previously passed
+  validation but failed late in the transport.
 
 ### Improved
 

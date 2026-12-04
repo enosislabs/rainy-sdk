@@ -1,6 +1,6 @@
 [package]
 name = "rainy-sdk"
-version = "0.6.51"
+version = "0.7.0"
 edition = "2024"
 authors = ["Enosis Labs <hello@enosislabs.com>"]
 description = "Universal Rust SDK for OpenAI-compatible and Anthropic-compatible inference APIs"
@@ -40,13 +40,13 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 # Core dependencies
-reqwest = { version = "0.13.4", default-features = false, features = ["json", "stream", "http2", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "http2", "rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-tokio = { version = "1.53.1", default-features = false, features = ["time"] }
-thiserror = "2.0.20"
-url = "2.5.8"
-uuid = { version = "1.24.1", features = ["v4", "serde"], optional = true }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", default-features = false, features = ["time"] }
+thiserror = "2.0.21"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4", "serde"], optional = true }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"], optional = true }
 secrecy = { version = "0.10.3", features = ["serde"] }
 
@@ -55,22 +55,20 @@ governor = { version = "0.10.4", optional = true }
 tracing = { version = "0.1.44", optional = true }
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 
-# Retry jitter shares the version already used by the optional rate limiter.
-rand = "0.9.5"
-
 [features]
 default = []
 rate-limiting = ["dep:governor"]
 tracing = ["dep:tracing"]
 cache = []
 rainy-account = []
+agent = []  # Provider-neutral tool-using agent loop (no extra dependencies)
 legacy = ["rainy-account", "dep:uuid", "dep:chrono"]  # Legacy v2 endpoints/types (opt-in)
 
 # Development dependencies
 [dev-dependencies]
 mockito = "1.7.2"
-env_logger = "0.11.11"
-tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "time"] }
+env_logger = "0.11.12"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 
 [[bench]]
@@ -80,6 +78,10 @@ harness = false
 [[example]]
 name = "session_auth"
 required-features = ["rainy-account"]
+
+[[example]]
+name = "agent_tools"
+required-features = ["agent"]
 
 # Production optimizations
 [profile.release]
