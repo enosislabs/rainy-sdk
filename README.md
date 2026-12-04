@@ -155,6 +155,31 @@ Tool calls and tool results are retained as typed message fields, while
 provider-specific replay metadata remains available through opaque extension
 fields.
 
+For streamed Chat tool calls, `ToolCallAccumulator` combines indexed argument
+and name fragments and bounds memory use (128 calls, 1 MiB per call, and 8 MiB
+per turn by default). After the assistant turn ends, deserialize arguments
+into your own type; validate them and apply your tool authorization policy
+before executing anything:
+
+```rust,no_run
+use rainy_sdk::ToolCallAccumulator;
+
+fn finish_tool_calls(accumulator: ToolCallAccumulator) -> Result<(), Box<dyn std::error::Error>> {
+    for call in accumulator.finish()? {
+        let args: rainy_sdk::serde_json::Value = call.function.parse_arguments()?;
+        let key = args
+            .get("key")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        println!("Requested key: {key}");
+    }
+    Ok(())
+}
+```
+
+Feed each streamed `ToolCall` delta into `push`. Use `with_limits` to set
+smaller call-count and per-call limits when handling untrusted model output.
+
 ## Reasoning controls
 
 OpenAI-compatible requests expose `reasoning`, `reasoning_effort`, and
