@@ -54,7 +54,9 @@ pub use responses::{
 };
 pub use streaming::{
     ChatCompletionStreamChoice, ChatCompletionStreamDelta, ChatCompletionStreamResponse,
-    ChatStreamEvent, RainyBillingStreamEvent, RainyBillingUsage, ToolCall, ToolCallFunction,
+    ChatStreamEvent, DEFAULT_MAX_STREAMED_TOOL_CALLS, DEFAULT_MAX_TOOL_ARGUMENT_BYTES,
+    RainyBillingStreamEvent, RainyBillingUsage, ToolCall, ToolCallAccumulator,
+    ToolCallAssemblyError, ToolCallFunction,
 };
 pub use tools::{FunctionDefinition, ResponseFormat, Tool, ToolChoice, ToolFunction, ToolType};
 

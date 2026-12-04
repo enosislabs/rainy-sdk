@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added a bounded `ToolCallAccumulator` for assembling fragmented Chat stream
+  tool calls (128 calls, 1 MiB per call, 8 MiB per turn by default), plus
+  typed JSON argument deserialization for completed calls. Applications remain
+  responsible for validating arguments and authorizing tool execution.
+
 ### Changed
 
 - Split the CI library-archive size budget by feature set: the default build
